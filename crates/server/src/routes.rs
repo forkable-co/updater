@@ -26,13 +26,17 @@ use crate::{
     executor::{ApplyStatus, Executor},
     installed::Installed,
     model::Updates,
+    release::ReleaseReader,
 };
 
 #[derive(Clone)]
 pub struct AppState {
     pub verifier: Arc<Verifier>,
     pub catalog: Arc<Catalog>,
+    /// The curated installed set (component list + contracts), from `UPDATER_INSTALLED`.
     pub installed: Arc<Installed>,
+    /// When present, refreshes installed versions from the live Helm release per request.
+    pub release_reader: Option<Arc<ReleaseReader>>,
     pub executor: Arc<Executor>,
     pub channel: String,
 }
@@ -67,9 +71,38 @@ async fn require_admin(
 }
 
 /// What can move, right now: the per-component diff plus the recommended bundle.
+///
+/// Installed versions are read from the live Helm release when a reader is configured,
+/// so the diff reflects what an apply actually did (the static snapshot would show a
+/// just-applied bundle as still available). Any live-read failure falls back to the
+/// curated snapshot, so discovery never breaks on it.
 async fn get_updates(State(s): State<AppState>) -> Result<Json<Updates>, AppError> {
-    let updates = diff::compute(&s.installed, &s.catalog, &s.channel).await?;
+    let installed = resolve_installed(&s).await;
+    let updates = diff::compute(&installed, &s.catalog, &s.channel).await?;
     Ok(Json(updates))
+}
+
+/// The curated set with versions refreshed from the live release, or the curated set
+/// unchanged if there is no reader, the read fails, or it yields no curated component.
+async fn resolve_installed(s: &AppState) -> Installed {
+    let Some(reader) = &s.release_reader else {
+        return (*s.installed).clone();
+    };
+    match reader.read().await {
+        Ok(live) => {
+            let merged = s.installed.with_live_versions(&live);
+            if merged.components().is_empty() {
+                tracing::warn!("live release read matched no curated component; using snapshot");
+                (*s.installed).clone()
+            } else {
+                merged
+            }
+        }
+        Err(e) => {
+            tracing::warn!("live release read failed, using installed snapshot: {e}");
+            (*s.installed).clone()
+        }
+    }
 }
 
 #[derive(Deserialize)]

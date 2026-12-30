@@ -18,6 +18,7 @@ mod diff;
 mod error;
 mod executor;
 mod installed;
+mod release;
 mod model;
 mod routes;
 
@@ -44,6 +45,15 @@ async fn main() -> anyhow::Result<()> {
         &cfg.verify_identity_prefix,
     )?);
     let installed = Arc::new(installed::Installed::from_config(cfg.installed_snapshot.as_deref())?);
+    // Refresh installed versions from the live Helm release when we know which release
+    // we are (set with apply; that deployment also has the RBAC helm needs to read it).
+    // A read-only deployment keeps the static snapshot.
+    let release_reader = (!cfg.apply_release.is_empty()).then(|| {
+        Arc::new(release::ReleaseReader::new(
+            cfg.apply_release.clone(),
+            cfg.apply_namespace.clone(),
+        ))
+    });
     let executor = Arc::new(executor::Executor::new(
         cfg.apply_enabled,
         cfg.apply_release.clone(),
@@ -63,11 +73,16 @@ async fn main() -> anyhow::Result<()> {
         installed.components().len(),
         if cfg.apply_enabled { format!("ENABLED (release '{}' ns '{}')", cfg.apply_release, cfg.apply_namespace) } else { "disabled".to_string() },
     );
+    tracing::info!(
+        "installed versions: {}",
+        if release_reader.is_some() { "live from the Helm release (snapshot is the fallback)" } else { "static snapshot (no release configured)" },
+    );
 
     let app = routes::router(routes::AppState {
         verifier,
         catalog,
         installed,
+        release_reader,
         executor,
         channel: cfg.channel.clone(),
     });
