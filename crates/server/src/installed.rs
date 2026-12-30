@@ -1,11 +1,14 @@
 //! What's running — the installed state.
 //!
-//! The source of truth is the live Helm release in this namespace: its pinned
-//! subchart versions and the contracts each running build provides. Reading that
-//! from the release Secret (`sh.helm.release.v1.<name>.vN`, gzip+base64 JSON) via
-//! the Kubernetes API is the next step — see the TODO. For now the installed set is
-//! supplied as a JSON snapshot (`UPDATER_INSTALLED`) so the whole read path is
-//! exercisable in local dev and tests.
+//! This is the *curated* set: which components the deployment surfaces, their display
+//! names, and the contracts each running build `provides` (so a candidate's `requires`
+//! can be checked). It is supplied as a JSON snapshot (`UPDATER_INSTALLED`) that the
+//! umbrella keeps in step with its pins.
+//!
+//! Versions in the snapshot go stale after a self-apply (`helm upgrade --reuse-values`
+//! freezes the env), so [`crate::release::ReleaseReader`] refreshes each component's
+//! version from the live Helm release at request time ([`Installed::with_live_versions`]),
+//! falling back to this snapshot when the live read is unavailable.
 
 use std::collections::BTreeMap;
 
@@ -13,6 +16,7 @@ use serde::Deserialize;
 
 use crate::model::InstalledComponent;
 
+#[derive(Clone)]
 pub struct Installed {
     components: Vec<InstalledComponent>,
 }
@@ -28,18 +32,15 @@ struct SnapComponent {
 }
 
 impl Installed {
-    /// Build from config. Today: the `UPDATER_INSTALLED` snapshot. When absent, this
+    /// Build the curated set from the `UPDATER_INSTALLED` snapshot. When absent, this
     /// is a configuration error rather than an empty set — a deployment with nothing
     /// installed is not a real state, and silently returning "all up to date" would
-    /// hide a misconfiguration.
+    /// hide a misconfiguration. Versions here are refreshed from the live release by
+    /// [`Installed::with_live_versions`] when a reader is available.
     pub fn from_config(snapshot: Option<&str>) -> anyhow::Result<Self> {
-        // TODO(installed): when `UPDATER_INSTALLED` is unset, read the live Helm
-        // release Secret via the Kubernetes API (namespace-scoped ServiceAccount),
-        // decode its gzipped JSON, and derive the components + versions from the
-        // rendered subchart pins. That makes the snapshot a dev-only override.
         let json = snapshot.ok_or_else(|| {
             anyhow::anyhow!(
-                "UPDATER_INSTALLED must be set (the live Helm-release reader is not built yet)"
+                "UPDATER_INSTALLED must be set (the curated component set; the live reader only refreshes versions)"
             )
         })?;
         let raw: Vec<SnapComponent> = serde_json::from_str(json)
@@ -57,6 +58,12 @@ impl Installed {
             });
         }
         Ok(Self { components })
+    }
+
+    /// Build directly from resolved components (used by the live release reader to
+    /// produce a version-refreshed copy of the curated set).
+    pub fn from_components(components: Vec<InstalledComponent>) -> Self {
+        Self { components }
     }
 
     pub fn components(&self) -> &[InstalledComponent] {
