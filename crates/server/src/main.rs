@@ -39,6 +39,8 @@ async fn main() -> anyhow::Result<()> {
         &cfg.registry,
         &cfg.registry_repo,
         cfg.catalog_snapshot.as_deref(),
+        &cfg.verify_issuer,
+        &cfg.verify_identity_prefix,
     )?);
     let installed = Arc::new(installed::Installed::from_config(cfg.installed_snapshot.as_deref())?);
 

@@ -21,6 +21,12 @@ pub struct Config {
     /// The release channel this deployment follows (`stable`/`edge`).
     pub channel: String,
 
+    /// The OIDC issuer a keyless cosign signature must carry (GitHub Actions).
+    pub verify_issuer: String,
+    /// Signer-identity prefix for keyless verification; the per-chart identity is
+    /// `^<prefix><chart>/`. Empty string turns verification off (signed stays false).
+    pub verify_identity_prefix: String,
+
     /// Phase-1 dev seam: a JSON snapshot of the running components, until the live
     /// Helm-release reader lands. See `installed.rs`.
     pub installed_snapshot: Option<String>,
@@ -45,6 +51,10 @@ impl Config {
             registry_repo: std::env::var("UPDATER_REGISTRY_REPO")
                 .unwrap_or_else(|_| "forkable-co/charts".to_string()),
             channel: std::env::var("UPDATER_CHANNEL").unwrap_or_else(|_| "stable".to_string()),
+            verify_issuer: std::env::var("UPDATER_SIGN_ISSUER")
+                .unwrap_or_else(|_| "https://token.actions.githubusercontent.com".to_string()),
+            verify_identity_prefix: std::env::var("UPDATER_SIGN_IDENTITY_PREFIX")
+                .unwrap_or_else(|_| "https://github.com/forkable-co/".to_string()),
             installed_snapshot: std::env::var("UPDATER_INSTALLED").ok(),
             catalog_snapshot: std::env::var("UPDATER_CATALOG").ok(),
         })
