@@ -1,0 +1,24 @@
+name: CI
+
+# Backend gate for a 0-suite service: clippy (-D warnings) + unit tests, via the
+# shared rust-ci. updater has no database and no RLS integration tier, so the
+# Postgres-backed integration run is disabled.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  backend:
+    uses: forkable-co/0-common-actions/.github/workflows/rust-ci.yml@main
+    with:
+      integration: false
+      role_setup_sql: ""
