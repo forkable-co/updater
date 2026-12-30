@@ -19,6 +19,7 @@ on:
 permissions:
   contents: write
   packages: write
+  id-token: write   # keyless cosign signing (Sigstore/Fulcio via the workflow's OIDC)
 
 env:
   IMAGE: ghcr.io/forkable-co/updater
@@ -47,6 +48,7 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
       - uses: docker/build-push-action@v6
+        id: build
         with:
           context: .
           push: ${{ steps.v.outputs.push }}
@@ -55,6 +57,12 @@ jobs:
             ${{ env.IMAGE }}:latest
           cache-from: type=gha
           cache-to: type=gha,mode=max
+      - name: Sign the image (keyless) on tag
+        if: steps.v.outputs.push == 'true'
+        uses: sigstore/cosign-installer@v3
+      - name: cosign sign image
+        if: steps.v.outputs.push == 'true'
+        run: cosign sign --yes "${IMAGE}@${{ steps.build.outputs.digest }}"
 
   chart:
     runs-on: ubuntu-latest
@@ -81,11 +89,16 @@ jobs:
         with:
           name: helm-chart
           path: dist/*.tgz
-      - name: Push chart (OCI) on tag
+      - uses: sigstore/cosign-installer@v3
+        if: github.ref_type == 'tag'
+      - name: Push + sign chart (OCI) on tag
         if: github.ref_type == 'tag'
         run: |
           echo "${{ secrets.GITHUB_TOKEN }}" | helm registry login ghcr.io -u "${{ github.actor }}" --password-stdin
-          helm push "dist/updater-${{ steps.v.outputs.version }}.tgz" oci://ghcr.io/forkable-co/charts
+          helm push "dist/updater-${{ steps.v.outputs.version }}.tgz" oci://ghcr.io/forkable-co/charts 2>&1 | tee push.log
+          DIGEST=$(grep -oE 'sha256:[0-9a-f]+' push.log | head -1)
+          test -n "$DIGEST" || { echo "no chart digest from helm push"; exit 1; }
+          cosign sign --yes "ghcr.io/forkable-co/charts/updater@${DIGEST}"
 
   release:
     if: github.ref_type == 'tag'
