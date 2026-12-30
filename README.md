@@ -33,10 +33,12 @@ registry.
 ## How it works
 
 - **catalog** (`src/catalog.rs`) — what's available. Lists a chart's versions from the
-  registry, and reads the shown version's OCI manifest + Helm config blob for its image
-  tag and `org.forkable.*` metadata (notes / requires / provenance / migrations).
-  Cosign signature verification is the remaining step, so `signed` is reported false for
-  now. A `Static` JSON source (`UPDATER_CATALOG`) stands in for the registry in dev/tests.
+  registry, reads the shown version's OCI manifest + Helm config blob for its image tag
+  and `org.forkable.*` metadata (notes / requires / provenance / migrations), and
+  **keyless-cosign-verifies** its signature against the forkable-co release-workflow
+  identity to set `signed` (best-effort — an unsigned chart simply reads unsigned). Tune
+  with `UPDATER_SIGN_ISSUER` / `UPDATER_SIGN_IDENTITY_PREFIX` (empty prefix disables it).
+  A `Static` JSON source (`UPDATER_CATALOG`) stands in for the registry in dev/tests.
 - **installed** (`src/installed.rs`) — what's running. A JSON snapshot
   (`UPDATER_INSTALLED`) today; reading the live Helm-release Secret via the Kubernetes
   API is the next step.

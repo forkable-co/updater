@@ -31,10 +31,17 @@ impl Catalog {
         registry: &str,
         registry_repo: &str,
         snapshot: Option<&str>,
+        verify_issuer: &str,
+        verify_identity_prefix: &str,
     ) -> anyhow::Result<Self> {
         match snapshot {
             Some(json) => Ok(Catalog::Static(parse_snapshot(json)?)),
-            None => Ok(Catalog::Ghcr(GhcrCatalog::new(registry, registry_repo)?)),
+            None => Ok(Catalog::Ghcr(GhcrCatalog::new(
+                registry,
+                registry_repo,
+                verify_issuer,
+                verify_identity_prefix,
+            )?)),
         }
     }
 
@@ -177,6 +184,13 @@ pub struct GhcrCatalog {
     http: reqwest::Client,
     registry: String,
     repo: String,
+    /// The OIDC issuer a keyless signature's certificate must carry (the GitHub
+    /// Actions token issuer for our release workflows).
+    verify_issuer: String,
+    /// The signer-identity prefix; the per-chart identity regexp is
+    /// `^<prefix><chart>/` (the chart's own release workflow). Empty disables
+    /// signature verification (signed stays false).
+    verify_identity_prefix: String,
 }
 
 #[derive(Deserialize)]
@@ -225,12 +239,57 @@ fn is_absent(status: reqwest::StatusCode) -> bool {
 }
 
 impl GhcrCatalog {
-    pub fn new(registry: &str, repo: &str) -> anyhow::Result<Self> {
+    pub fn new(
+        registry: &str,
+        repo: &str,
+        verify_issuer: &str,
+        verify_identity_prefix: &str,
+    ) -> anyhow::Result<Self> {
         Ok(Self {
             http: reqwest::Client::builder().build()?,
             registry: registry.to_string(),
             repo: repo.trim_matches('/').to_string(),
+            verify_issuer: verify_issuer.to_string(),
+            verify_identity_prefix: verify_identity_prefix.to_string(),
         })
+    }
+
+    /// Keyless-verify a chart version's cosign signature against the forkable-co
+    /// release-workflow identity. Best-effort: an unsigned chart (or any verify
+    /// failure, including cosign or network being unavailable) simply reads as
+    /// unsigned. Shells out to the `cosign` binary bundled in the image.
+    async fn verify_signature(&self, chart: &str, version: &semver::Version) -> bool {
+        if self.verify_identity_prefix.is_empty() {
+            return false;
+        }
+        let reference = format!("{}/{}/{chart}:{}", self.registry, self.repo, version);
+        // Chart names are lowercase alnum (+ digits), so no regex escaping is needed.
+        let identity = format!("^{}{chart}/", self.verify_identity_prefix);
+        match tokio::process::Command::new("cosign")
+            .arg("verify")
+            .arg(&reference)
+            .arg("--certificate-identity-regexp")
+            .arg(&identity)
+            .arg("--certificate-oidc-issuer")
+            .arg(&self.verify_issuer)
+            .output()
+            .await
+        {
+            Ok(o) if o.status.success() => true,
+            Ok(o) => {
+                tracing::debug!(
+                    chart,
+                    version = %version,
+                    "cosign verify: unsigned/unverified: {}",
+                    String::from_utf8_lossy(&o.stderr).trim()
+                );
+                false
+            }
+            Err(e) => {
+                tracing::warn!(chart, "cosign not runnable: {e}");
+                false
+            }
+        }
     }
 
     fn path(&self, chart: &str) -> String {
@@ -372,6 +431,10 @@ impl GhcrCatalog {
             .await
             .map_err(|e| AppError::Internal(anyhow::anyhow!("ghcr config decode: {e}")))?;
 
+        // Keyless-verify the signature (releases.md §1). Best-effort: unsigned →
+        // false, never an error.
+        let signed = self.verify_signature(chart, version).await;
+
         // Manifest OCI annotations win over the Chart.yaml ones when both are set.
         let ann = |k: &str| manifest.annotations.get(k).or_else(|| cfg.annotations.get(k));
         Ok(Some(VersionMeta {
@@ -381,10 +444,7 @@ impl GhcrCatalog {
             provenance: parse_list(ann(ANN_PROVENANCE)),
             migrations: ann(ANN_MIGRATIONS).map(|s| Migrations::parse(s)).unwrap_or_default(),
             digest: digest.or(Some(manifest.config.digest)),
-            // TODO(catalog): cosign-verify the manifest digest against the forkable-co
-            // public key (releases.md §1); until the signing pipeline lands, nothing
-            // is verified, so this stays false and the UI shows "unverified".
-            signed: false,
+            signed,
         }))
     }
 }
