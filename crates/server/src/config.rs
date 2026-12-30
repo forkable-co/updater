@@ -27,6 +27,18 @@ pub struct Config {
     /// `^<prefix><chart>/`. Empty string turns verification off (signed stays false).
     pub verify_identity_prefix: String,
 
+    /// Apply (phase 2) — off unless explicitly enabled, so a running updater can
+    /// change nothing in the cluster by default.
+    pub apply_enabled: bool,
+    /// The Helm release this deployment is (the umbrella release to upgrade).
+    pub apply_release: String,
+    /// The namespace that release lives in (from the downward API in-cluster).
+    pub apply_namespace: String,
+    /// The chart to upgrade to, e.g. `oci://ghcr.io/forkable-co/charts/suite`.
+    pub apply_chart: String,
+    /// `helm upgrade --timeout` value.
+    pub apply_timeout: String,
+
     /// Phase-1 dev seam: a JSON snapshot of the running components, until the live
     /// Helm-release reader lands. See `installed.rs`.
     pub installed_snapshot: Option<String>,
@@ -55,6 +67,16 @@ impl Config {
                 .unwrap_or_else(|_| "https://token.actions.githubusercontent.com".to_string()),
             verify_identity_prefix: std::env::var("UPDATER_SIGN_IDENTITY_PREFIX")
                 .unwrap_or_else(|_| "https://github.com/forkable-co/".to_string()),
+            apply_enabled: std::env::var("UPDATER_APPLY_ENABLED")
+                .map(|v| v == "1" || v.eq_ignore_ascii_case("true"))
+                .unwrap_or(false),
+            apply_release: std::env::var("UPDATER_RELEASE").unwrap_or_default(),
+            apply_namespace: std::env::var("POD_NAMESPACE")
+                .or_else(|_| std::env::var("UPDATER_NAMESPACE"))
+                .unwrap_or_else(|_| "default".to_string()),
+            apply_chart: std::env::var("UPDATER_APPLY_CHART")
+                .unwrap_or_else(|_| "oci://ghcr.io/forkable-co/charts/suite".to_string()),
+            apply_timeout: std::env::var("UPDATER_APPLY_TIMEOUT").unwrap_or_else(|_| "10m".to_string()),
             installed_snapshot: std::env::var("UPDATER_INSTALLED").ok(),
             catalog_snapshot: std::env::var("UPDATER_CATALOG").ok(),
         })

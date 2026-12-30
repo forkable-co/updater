@@ -61,6 +61,27 @@ resources:
   limits:
     memory: 256Mi
 
+# --- Apply (phase 2 executor) ----------------------------------------------------
+# OFF by default: a running updater changes nothing in the cluster until an operator
+# opts in. When enabled, updater can `helm upgrade --atomic` / `helm rollback` the
+# release named below, and a namespace-scoped Role (rbac below) grants just that.
+apply:
+  enabled: false
+  # The Helm release this deployment IS — the umbrella release to upgrade (e.g. acme).
+  release: ""
+  # The chart to upgrade to.
+  chart: "oci://ghcr.io/forkable-co/charts/suite"
+  timeout: "10m"
+
+serviceAccount:
+  create: true
+  name: ""   # defaults to the fullname
+
+rbac:
+  # The Role/RoleBinding that lets the executor drive helm in THIS namespace. Only
+  # rendered when apply.enabled, so a read-only updater has no mutation rights.
+  create: true
+
 # Extra env for the server.
 env: {}
 

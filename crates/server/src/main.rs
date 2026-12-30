@@ -16,6 +16,7 @@ mod catalog;
 mod config;
 mod diff;
 mod error;
+mod executor;
 mod installed;
 mod model;
 mod routes;
@@ -43,21 +44,31 @@ async fn main() -> anyhow::Result<()> {
         &cfg.verify_identity_prefix,
     )?);
     let installed = Arc::new(installed::Installed::from_config(cfg.installed_snapshot.as_deref())?);
+    let executor = Arc::new(executor::Executor::new(
+        cfg.apply_enabled,
+        cfg.apply_release.clone(),
+        cfg.apply_namespace.clone(),
+        cfg.apply_chart.clone(),
+        cfg.apply_timeout.clone(),
+        catalog.clone(),
+    ));
 
     tracing::info!(
-        "updater ready: channel '{}', registry {}/{}, realm {} (admin role '{}'), {} component(s) installed",
+        "updater ready: channel '{}', registry {}/{}, realm {} (admin role '{}'), {} component(s) installed; apply {}",
         cfg.channel,
         cfg.registry,
         cfg.registry_repo,
         cfg.realm,
         cfg.admin_role,
         installed.components().len(),
+        if cfg.apply_enabled { format!("ENABLED (release '{}' ns '{}')", cfg.apply_release, cfg.apply_namespace) } else { "disabled".to_string() },
     );
 
     let app = routes::router(routes::AppState {
         verifier,
         catalog,
         installed,
+        executor,
         channel: cfg.channel.clone(),
     });
 

@@ -14,6 +14,12 @@ ARG COSIGN_VERSION=v2.5.2
 RUN curl -fsSL -o /usr/local/bin/cosign \
       "https://github.com/sigstore/cosign/releases/download/${COSIGN_VERSION}/cosign-linux-amd64" \
  && chmod +x /usr/local/bin/cosign
+# helm, to apply upgrades (phase 2 executor): helm upgrade --atomic / rollback.
+ARG HELM_VERSION=v3.16.4
+RUN curl -fsSL "https://get.helm.sh/helm-${HELM_VERSION}-linux-amd64.tar.gz" \
+      | tar -xz -C /tmp linux-amd64/helm \
+ && mv /tmp/linux-amd64/helm /usr/local/bin/helm \
+ && chmod +x /usr/local/bin/helm
 COPY . .
 RUN cargo build --release -p updater-server
 
@@ -25,6 +31,7 @@ RUN apt-get update \
  && useradd --system --uid 10001 updater
 COPY --from=build /src/target/release/updater-server /usr/local/bin/updater-server
 COPY --from=build /usr/local/bin/cosign /usr/local/bin/cosign
+COPY --from=build /usr/local/bin/helm /usr/local/bin/helm
 USER updater
 EXPOSE 8097
 # Phase 1 is read-only and holds no data. Provide at runtime: KEYCLOAK_URL,

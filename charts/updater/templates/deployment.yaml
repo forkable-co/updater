@@ -14,6 +14,7 @@ spec:
       labels:
         {{- include "updater.selectorLabels" . | nindent 8 }}
     spec:
+      serviceAccountName: {{ include "updater.serviceAccountName" . }}
       securityContext:
         {{- toYaml .Values.podSecurityContext | nindent 8 }}
       containers:
@@ -47,6 +48,21 @@ spec:
             {{- if .Values.catalog }}
             - name: UPDATER_CATALOG
               value: {{ .Values.catalog | toJson | quote }}
+            {{- end }}
+            - name: POD_NAMESPACE
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.namespace
+            {{- if .Values.apply.enabled }}
+            # Apply (phase 2): the executor can helm-upgrade/rollback this release.
+            - name: UPDATER_APPLY_ENABLED
+              value: "true"
+            - name: UPDATER_RELEASE
+              value: {{ required "apply.release is required when apply.enabled" .Values.apply.release | quote }}
+            - name: UPDATER_APPLY_CHART
+              value: {{ .Values.apply.chart | quote }}
+            - name: UPDATER_APPLY_TIMEOUT
+              value: {{ .Values.apply.timeout | quote }}
             {{- end }}
             {{- range $k, $v := .Values.env }}
             - name: {{ $k }}
