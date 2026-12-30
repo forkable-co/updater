@@ -1,0 +1,24 @@
+[package]
+name = "updater-server"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "updater: the suite's in-cluster update service — discovers newer signed charts in the registry and (later) applies them via helm, driven by the gateway /admin UI."
+
+[[bin]]
+name = "updater-server"
+path = "src/main.rs"
+
+[dependencies]
+zero-http.workspace = true
+axum.workspace = true
+tokio.workspace = true
+reqwest.workspace = true
+jsonwebtoken.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+anyhow.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+semver.workspace = true

@@ -1,0 +1,10 @@
+name: bump-agents
+
+on:
+  schedule:
+    - cron: '0 6 * * 1'   # Mondays 06:00 UTC
+  workflow_dispatch:
+
+jobs:
+  bump:
+    uses: forkable-co/0-common-actions/.github/workflows/bump-agents.yml@main

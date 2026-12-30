@@ -1,0 +1,35 @@
+[workspace]
+resolver = "2"
+members = ["crates/server"]
+
+[workspace.package]
+version = "0.0.0"
+edition = "2024"
+rust-version = "1.95"
+license = "MPL-2.0"
+
+[workspace.dependencies]
+# --- Platform substrate (forkable-co 0-libs) ------------------------------------
+# Pinned to ONE rev on 0-libs `main` (0-contrib core.md §9 / versioning.md); a rev
+# move is its own PR. 0-libs is public, so CI resolves it with no token. updater is
+# stateless (it reads the live Helm release + the chart registry), so only the
+# shared HTTP error contract is reused — no zero-auth/zero-tenant/DB.
+zero-http = { git = "https://github.com/forkable-co/0-libs", rev = "9eb2f49b130980ee9443ba9629b896989d741785" }
+
+# --- Third-party (versions aligned with 0-libs / id0) ---------------------------
+axum = "0.8"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "sync", "time"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+anyhow = "1"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+# Reads the chart registry (OCI tags + manifest annotations) and fetches the realm
+# JWKS. rustls (no OpenSSL); no default features (no cookie/gzip stack needed).
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
+# Validate the caller's Keycloak access token (RS256) against the realm JWKS so the
+# admin endpoints are gated by the suite-admin realm role (mirrors id0/gateway).
+jsonwebtoken = "9"
+# Compare chart versions to classify an update as patch / minor / major and to
+# evaluate the compatibility-matrix `requires` ranges (releases.md).
+semver = { version = "1", features = ["serde"] }
