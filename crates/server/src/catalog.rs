@@ -5,8 +5,10 @@
 //! signature (§1). Two sources behind one enum so the diff and the API don't care
 //! which is in play:
 //!
-//! * [`Catalog::Ghcr`] — the live registry. Lists tags today; reading annotations +
-//!   cosign-verifying each digest is the next step (see the TODO below).
+//! * [`Catalog::Ghcr`] — the live registry. Lists tags, and reads each shown
+//!   version's OCI manifest + Helm config blob for its image tag and `org.forkable.*`
+//!   metadata (notes / requires / provenance / migrations); cosign signature
+//!   verification (§1) is the remaining step, so `signed` stays false for now.
 //! * [`Catalog::Static`] — a JSON snapshot from `UPDATER_CATALOG`, for local dev and
 //!   tests, so the whole read path is exercisable with no registry.
 
@@ -37,13 +39,91 @@ impl Catalog {
     }
 
     /// Every published version of `chart`, newest-first order not guaranteed (the
-    /// diff sorts). Unknown chart → empty, not an error.
+    /// diff sorts). Unknown chart → empty, not an error. This lists versions cheaply
+    /// (a tag list); the richer per-version metadata is read on demand via
+    /// [`Catalog::metadata`] only for the version actually shown, so a diff doesn't
+    /// pull a manifest for every tag.
     pub async fn versions(&self, chart: &str) -> Result<Vec<ChartVersion>, AppError> {
         match self {
             Catalog::Ghcr(g) => g.versions(chart).await,
             Catalog::Static(m) => Ok(m.get(chart).cloned().unwrap_or_default()),
         }
     }
+
+    /// The self-describing metadata for one published version — its image tag
+    /// (`appVersion`), release notes, compatibility `requires`, build provenance and
+    /// migration reversibility — read from the version's OCI manifest + Helm config
+    /// blob (`releases.md` §2). `None` if the version isn't found. Cosign signature
+    /// verification (§1) is not done here yet, so `signed` is always false until the
+    /// signing pipeline lands.
+    pub async fn metadata(
+        &self,
+        chart: &str,
+        version: &semver::Version,
+    ) -> Result<Option<VersionMeta>, AppError> {
+        match self {
+            Catalog::Ghcr(g) => g.metadata(chart, version).await,
+            Catalog::Static(m) => Ok(m
+                .get(chart)
+                .and_then(|vs| vs.iter().find(|v| &v.version == version))
+                .map(VersionMeta::from)),
+        }
+    }
+}
+
+/// Enriched metadata for one version, read from its OCI manifest + Helm config.
+#[derive(Debug, Clone, Default)]
+pub struct VersionMeta {
+    pub app_version: Option<String>,
+    pub notes: Option<String>,
+    pub requires: BTreeMap<String, String>,
+    pub provenance: Vec<String>,
+    pub migrations: Migrations,
+    pub digest: Option<String>,
+    pub signed: bool,
+}
+
+impl From<&ChartVersion> for VersionMeta {
+    fn from(v: &ChartVersion) -> Self {
+        VersionMeta {
+            app_version: v.app_version.clone(),
+            notes: v.notes.clone(),
+            requires: v.requires.clone(),
+            provenance: v.provenance.clone(),
+            migrations: v.migrations,
+            digest: v.digest.clone(),
+            signed: v.signed,
+        }
+    }
+}
+
+// --- org.forkable.* annotation encoding (releases.md §2) -------------------------
+// Values are strings on the chart. A contract map (`provides`/`requires`) is a
+// comma-separated `key=value` list ("token-contract=v1,enter-seam=v2"); provenance is
+// a comma-separated list; notes is free text; migrations is one word.
+const ANN_NOTES: &str = "org.forkable.notes";
+const ANN_REQUIRES: &str = "org.forkable.requires";
+const ANN_PROVENANCE: &str = "org.forkable.provenance";
+const ANN_MIGRATIONS: &str = "org.forkable.migrations";
+
+fn parse_contract(v: Option<&String>) -> BTreeMap<String, String> {
+    let mut out = BTreeMap::new();
+    let Some(v) = v else { return out };
+    for pair in v.split(',') {
+        let pair = pair.trim();
+        if let Some((k, val)) = pair.split_once('=') {
+            let (k, val) = (k.trim(), val.trim());
+            if !k.is_empty() && !val.is_empty() {
+                out.insert(k.to_string(), val.to_string());
+            }
+        }
+    }
+    out
+}
+
+fn parse_list(v: Option<&String>) -> Vec<String> {
+    v.map(|s| s.split(',').map(|x| x.trim().to_string()).filter(|x| !x.is_empty()).collect())
+        .unwrap_or_default()
 }
 
 // --- static snapshot -------------------------------------------------------------
@@ -108,6 +188,29 @@ struct TokenResp {
 struct TagsResp {
     #[serde(default)]
     tags: Vec<String>,
+}
+
+#[derive(Deserialize)]
+struct OciManifest {
+    config: OciDescriptor,
+    #[serde(default)]
+    annotations: BTreeMap<String, String>,
+}
+
+#[derive(Deserialize)]
+struct OciDescriptor {
+    digest: String,
+}
+
+/// The Helm chart config blob (`application/vnd.cncf.helm.config.v1+json`) — the
+/// Chart.yaml metadata. `appVersion` is the image tag; `annotations` is the
+/// Chart.yaml annotations map where the `org.forkable.*` keys live.
+#[derive(Deserialize)]
+struct HelmConfig {
+    #[serde(rename = "appVersion", default)]
+    app_version: Option<String>,
+    #[serde(default)]
+    annotations: BTreeMap<String, String>,
 }
 
 /// ghcr answers 401/403/404 for a repository that is absent or not publicly
@@ -191,15 +294,12 @@ impl GhcrCatalog {
 
         // Keep the tags that are plain chart versions; cosign publishes companion
         // `sha256-*.sig` tags we skip here.
+        // The listing stays version-only (cheap); per-version metadata is read on
+        // demand via `metadata()`. cosign publishes companion `sha256-*.sig` tags we
+        // skip here (and don't yet verify — see `metadata()`).
         let mut out = Vec::new();
         for tag in tags.tags {
             let Ok(version) = semver::Version::parse(&tag) else { continue };
-            // TODO(catalog): pull each tag's OCI manifest to read the
-            // `org.forkable.*` annotations (notes / provides / requires / provenance
-            // / migrations) and cosign-verify its digest against the forkable-co key
-            // before marking `signed`. Until then a version is listed but carries no
-            // contract metadata and is NOT signature-verified — which is why the
-            // apply path (a later phase) must re-check `signed` before acting.
             out.push(ChartVersion {
                 version,
                 app_version: None,
@@ -212,6 +312,80 @@ impl GhcrCatalog {
             });
         }
         Ok(out)
+    }
+
+    /// Read one version's manifest + Helm config blob and project the `org.forkable.*`
+    /// metadata out of it. `None` when the version (or chart) isn't present.
+    async fn metadata(
+        &self,
+        chart: &str,
+        version: &semver::Version,
+    ) -> Result<Option<VersionMeta>, AppError> {
+        let Some(token) = self.pull_token(chart).await? else {
+            return Ok(None);
+        };
+        let tag = version.to_string();
+
+        // 1. The manifest: its own digest (what a signature covers) + any OCI-level
+        //    annotations + the config blob's digest.
+        let murl = format!("https://{}/v2/{}/manifests/{tag}", self.registry, self.path(chart));
+        let resp = self
+            .http
+            .get(&murl)
+            .bearer_auth(&token)
+            .header(reqwest::header::ACCEPT, "application/vnd.oci.image.manifest.v1+json")
+            .send()
+            .await
+            .map_err(|e| AppError::Internal(anyhow::anyhow!("ghcr manifest: {e}")))?;
+        if is_absent(resp.status()) {
+            return Ok(None);
+        }
+        let digest = resp
+            .headers()
+            .get("docker-content-digest")
+            .and_then(|v| v.to_str().ok())
+            .map(str::to_string);
+        let manifest: OciManifest = resp
+            .error_for_status()
+            .map_err(|e| AppError::Internal(anyhow::anyhow!("ghcr manifest: {e}")))?
+            .json()
+            .await
+            .map_err(|e| AppError::Internal(anyhow::anyhow!("ghcr manifest decode: {e}")))?;
+
+        // 2. The Helm config blob: appVersion + the Chart.yaml annotations map.
+        let burl = format!(
+            "https://{}/v2/{}/blobs/{}",
+            self.registry,
+            self.path(chart),
+            manifest.config.digest
+        );
+        let cfg: HelmConfig = self
+            .http
+            .get(&burl)
+            .bearer_auth(&token)
+            .send()
+            .await
+            .map_err(|e| AppError::Internal(anyhow::anyhow!("ghcr config blob: {e}")))?
+            .error_for_status()
+            .map_err(|e| AppError::Internal(anyhow::anyhow!("ghcr config blob: {e}")))?
+            .json()
+            .await
+            .map_err(|e| AppError::Internal(anyhow::anyhow!("ghcr config decode: {e}")))?;
+
+        // Manifest OCI annotations win over the Chart.yaml ones when both are set.
+        let ann = |k: &str| manifest.annotations.get(k).or_else(|| cfg.annotations.get(k));
+        Ok(Some(VersionMeta {
+            app_version: cfg.app_version,
+            notes: ann(ANN_NOTES).cloned(),
+            requires: parse_contract(ann(ANN_REQUIRES)),
+            provenance: parse_list(ann(ANN_PROVENANCE)),
+            migrations: ann(ANN_MIGRATIONS).map(|s| Migrations::parse(s)).unwrap_or_default(),
+            digest: digest.or(Some(manifest.config.digest)),
+            // TODO(catalog): cosign-verify the manifest digest against the forkable-co
+            // public key (releases.md §1); until the signing pipeline lands, nothing
+            // is verified, so this stays false and the UI shows "unverified".
+            signed: false,
+        }))
     }
 }
 
@@ -228,6 +402,19 @@ mod tests {
         for s in [StatusCode::OK, StatusCode::BAD_GATEWAY, StatusCode::TOO_MANY_REQUESTS] {
             assert!(!is_absent(s), "{s} should not read as absent");
         }
+    }
+
+    #[test]
+    fn parses_contract_and_list_annotations() {
+        let c = parse_contract(Some(&"token-contract=v1, enter-seam=v2".to_string()));
+        assert_eq!(c.get("token-contract").map(String::as_str), Some("v1"));
+        assert_eq!(c.get("enter-seam").map(String::as_str), Some("v2"));
+        assert!(parse_contract(None).is_empty());
+        assert!(parse_contract(Some(&"garbage".to_string())).is_empty());
+
+        let l = parse_list(Some(&"0-libs 9eb2f49, word-core v0.23".to_string()));
+        assert_eq!(l, vec!["0-libs 9eb2f49", "word-core v0.23"]);
+        assert!(parse_list(None).is_empty());
     }
 
     #[test]

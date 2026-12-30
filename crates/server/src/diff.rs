@@ -31,6 +31,7 @@ pub async fn compute(
         let versions = catalog.versions(&c.key).await?;
         components.push(evaluate(c, &versions, &live));
     }
+    enrich(&mut components, catalog, &live).await;
     let recommended_bundle = components
         .iter()
         .find(|c| c.key == "suite" && c.status == Status::Update)
@@ -42,6 +43,45 @@ pub async fn compute(
         recommended_bundle,
         components,
     })
+}
+
+/// Fill each card's self-describing metadata (image tag, notes, provenance, migration
+/// reversibility, signature state) by reading the OCI manifest + Helm config of the
+/// version it shows — the `available` one if there's an update, else the running one.
+/// Best-effort: a registry hiccup on one component leaves its (version-only) card
+/// rather than failing the whole diff.
+async fn enrich(components: &mut [ComponentUpdate], catalog: &Catalog, live: &Provides) {
+    for c in components.iter_mut() {
+        let shown = c.available.as_deref().unwrap_or(&c.current);
+        let Ok(ver) = semver::Version::parse(shown) else { continue };
+        match catalog.metadata(&c.key, &ver).await {
+            Ok(Some(meta)) => {
+                if meta.app_version.is_some() {
+                    c.app_version = meta.app_version;
+                }
+                if meta.notes.is_some() {
+                    c.notes = meta.notes;
+                }
+                if meta.digest.is_some() {
+                    c.digest = meta.digest;
+                }
+                if !meta.provenance.is_empty() {
+                    c.provenance = meta.provenance;
+                }
+                c.migrations = meta.migrations;
+                c.signed = meta.signed;
+                // Now that the offered version's real `requires` is known, block it if
+                // the running set can't satisfy it (the version-only diff couldn't see
+                // this). Proper "fall back to the newest *compatible* version" needs
+                // per-candidate metadata during selection — a later step.
+                if c.status == Status::Update && !compatible(&meta.requires, live) {
+                    c.status = Status::Blocked;
+                }
+            }
+            Ok(None) => {}
+            Err(e) => tracing::warn!(component = %c.key, version = %ver, "metadata read failed: {e}"),
+        }
+    }
 }
 
 fn aggregate_provides(components: &[InstalledComponent]) -> Provides {
