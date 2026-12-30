@@ -16,11 +16,15 @@ Part of [forkable-co](https://github.com/forkable-co). Design:
 The chart-metadata contract it reads:
 [0-contrib `standards/releases.md`](https://github.com/forkable-co/0-contrib/blob/main/standards/releases.md).
 
-## Status — phase 1, read-only
+## Status
 
-This phase answers **"what could move?"** and nothing else. The privileged executor
-(`helm upgrade`/`rollback` + the SSE progress stream) is a later phase and is
-intentionally not built yet, so running updater can change nothing in the cluster.
+Discovery (phase 1) is complete: `GET /v1/updates` reports what could move, with real
+versions, digests, compatibility, migration safety, provenance and verified signatures.
+
+The **apply executor** (phase 2) can `helm upgrade --atomic` / `helm rollback` the
+deployment's release — but it is **off by default** (`apply.enabled=false`), so a
+running updater changes nothing in the cluster until an operator opts in, and it
+refuses any target whose chart signature doesn't verify.
 
 ## Stack
 
@@ -58,6 +62,9 @@ open.
 |--------|------|---------|
 | GET | `/health` | liveness |
 | GET | `/v1/updates` | the per-component diff + the recommended bundle |
+| POST | `/v1/apply` | `{target}` — upgrade the release to a chart version (202; 409 if disabled/running/unsigned) |
+| GET | `/v1/apply/status` | the current/last apply's state + helm log |
+| POST | `/v1/rollback` | roll the release back to its previous revision |
 
 ## Configuration (environment)
 
@@ -71,6 +78,13 @@ open.
 | `UPDATER_CHANNEL` | no (`stable`) | the release channel to follow |
 | `UPDATER_INSTALLED` | yes (for now) | JSON snapshot of the running components |
 | `UPDATER_CATALOG` | no | JSON catalog; when set, used instead of the live registry |
+| `UPDATER_SIGN_ISSUER` | no (GitHub Actions OIDC) | OIDC issuer a keyless signature must carry |
+| `UPDATER_SIGN_IDENTITY_PREFIX` | no (`https://github.com/forkable-co/`) | signer-identity prefix; empty disables verification |
+| `UPDATER_APPLY_ENABLED` | no (`false`) | turn the apply executor on |
+| `UPDATER_RELEASE` | with apply | the Helm release to upgrade |
+| `UPDATER_APPLY_CHART` | no (`oci://ghcr.io/forkable-co/charts/suite`) | the chart to upgrade to |
+| `UPDATER_APPLY_TIMEOUT` | no (`10m`) | `helm upgrade --timeout` |
+| `POD_NAMESPACE` | in-cluster | the release's namespace (downward API) |
 | `BIND_ADDR` | no (`127.0.0.1:8097`) | listen address |
 
 ## Run it locally

@@ -1,0 +1,42 @@
+{{- if and .Values.apply.enabled .Values.rbac.create }}
+# Namespace-scoped rights for the apply executor to drive `helm upgrade`/`rollback`
+# of the release in THIS namespace — and nothing outside it. Only rendered when apply
+# is enabled, so a read-only updater carries no mutation rights.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ include "updater.fullname" . }}-apply
+  labels:
+    {{- include "updater.labels" . | nindent 4 }}
+rules:
+  - apiGroups: [""]
+    resources: [secrets, configmaps, services, serviceaccounts, persistentvolumeclaims, pods]
+    verbs: ["*"]
+  - apiGroups: ["apps"]
+    resources: [deployments, statefulsets, replicasets]
+    verbs: ["*"]
+  - apiGroups: ["batch"]
+    resources: [jobs, cronjobs]
+    verbs: ["*"]
+  - apiGroups: ["networking.k8s.io"]
+    resources: [ingresses]
+    verbs: ["*"]
+  - apiGroups: ["rbac.authorization.k8s.io"]
+    resources: [roles, rolebindings]
+    verbs: ["*"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ include "updater.fullname" . }}-apply
+  labels:
+    {{- include "updater.labels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ include "updater.fullname" . }}-apply
+subjects:
+  - kind: ServiceAccount
+    name: {{ include "updater.serviceAccountName" . }}
+    namespace: {{ .Release.Namespace }}
+{{- end }}
