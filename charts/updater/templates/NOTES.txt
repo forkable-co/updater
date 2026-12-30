@@ -1,0 +1,17 @@
+updater {{ .Chart.AppVersion }} is deploying — the suite update service.
+
+It watches the chart registry "{{ .Values.registry.host }}/{{ .Values.registry.repo }}"
+on the "{{ .Values.channel }}" channel and reports what could move. Phase 1 is
+read-only — it changes nothing in the cluster.
+
+There is no web UI of its own: the suite shell (the gateway) renders the Updates page
+at /admin/updates and proxies to this service. Reach it directly to check health:
+{{- if .Values.ingress.enabled }}
+  http(s)://{{ (first .Values.ingress.hosts).host }}/health
+{{- else }}
+  kubectl -n {{ .Release.Namespace }} port-forward svc/{{ include "updater.fullname" . }} {{ .Values.service.port }}:{{ .Values.service.port }}
+  then: curl http://localhost:{{ .Values.service.port }}/health
+{{- end }}
+
+Its /v1 endpoints require a caller token from realm "{{ .Values.keycloak.realm }}"
+carrying the "{{ .Values.keycloak.adminRole }}" realm role.

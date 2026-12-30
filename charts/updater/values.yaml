@@ -1,0 +1,79 @@
+# Default values for updater — the suite update service.
+
+image:
+  repository: ghcr.io/forkable-co/updater
+  # tag defaults to the chart's appVersion
+  tag: ""
+  pullPolicy: IfNotPresent
+
+# updater is stateless (it reads the live Helm release + the chart registry).
+replicaCount: 1
+
+service:
+  type: ClusterIP
+  port: 8097
+
+# --- Keycloak (token validation only) --------------------------------------------
+# updater does not administer Keycloak; it only validates the caller's token against
+# the realm JWKS, so the admin endpoints are gated by the suite admin role.
+keycloak:
+  # Base URL of Keycloak, no trailing slash. In the umbrella this points at the
+  # bundled Keycloak service.
+  url: ""
+  realm: forkable
+  # The realm role a caller's token must carry (shared with id0: one admin plane).
+  adminRole: suite-admin
+
+# --- Catalog (the chart registry) ------------------------------------------------
+registry:
+  host: ghcr.io
+  # The repository prefix the suite's charts live under.
+  repo: forkable-co/charts
+# The release channel this deployment follows (stable|edge).
+channel: stable
+
+# --- Installed state -------------------------------------------------------------
+# Phase 1 dev seam: the running components, as a list, rendered into UPDATER_INSTALLED.
+# The umbrella sets this to the components it deploys + their versions, until updater
+# reads the live Helm-release Secret itself. Each entry uses the server's JSON field
+# names: {key, display_name?, version, provides?} — rendered verbatim to the env.
+installed: []
+
+# Optional static catalog (a map of chart -> [versions]); when set, used instead of
+# the live registry. Normally empty (the live registry is the source of truth).
+catalog: {}
+
+ingress:
+  enabled: false
+  className: ""
+  annotations: {}
+  hosts:
+    - host: updater.local
+      paths:
+        - path: /
+          pathType: Prefix
+  tls: []
+
+resources:
+  requests:
+    cpu: 50m
+    memory: 64Mi
+  limits:
+    memory: 256Mi
+
+# Extra env for the server.
+env: {}
+
+podSecurityContext:
+  fsGroup: 10001
+securityContext:
+  runAsNonRoot: true
+  runAsUser: 10001
+  allowPrivilegeEscalation: false
+  readOnlyRootFilesystem: true
+  capabilities:
+    drop: ["ALL"]
+
+nodeSelector: {}
+tolerations: []
+affinity: {}

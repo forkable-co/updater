@@ -1,0 +1,18 @@
+apiVersion: v2
+name: updater
+description: The 0-suite update service — discovers newer signed, compatible charts and (later) applies them via helm, driven by the gateway /admin UI. Stateless (Rust · Axum).
+type: application
+# version (chart) and appVersion (image tag) are set at release time to the updater
+# version (its own line — updater embeds no engine).
+version: 0.0.0
+appVersion: "0.0.0"
+home: https://github.com/forkable-co/updater
+sources:
+  - https://github.com/forkable-co/updater
+keywords:
+  - updates
+  - helm
+  - self-hosted
+  - operations
+maintainers:
+  - name: forkable-co

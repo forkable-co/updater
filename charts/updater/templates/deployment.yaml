@@ -1,0 +1,86 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "updater.fullname" . }}
+  labels:
+    {{- include "updater.labels" . | nindent 4 }}
+spec:
+  replicas: {{ .Values.replicaCount }}
+  selector:
+    matchLabels:
+      {{- include "updater.selectorLabels" . | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "updater.selectorLabels" . | nindent 8 }}
+    spec:
+      securityContext:
+        {{- toYaml .Values.podSecurityContext | nindent 8 }}
+      containers:
+        - name: updater
+          image: "{{ .Values.image.repository }}:{{ .Values.image.tag | default .Chart.AppVersion }}"
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          securityContext:
+            {{- toYaml .Values.securityContext | nindent 12 }}
+          ports:
+            - name: http
+              containerPort: 8097
+          env:
+            - name: BIND_ADDR
+              value: "0.0.0.0:8097"
+            - name: KEYCLOAK_URL
+              value: {{ required "keycloak.url is required" .Values.keycloak.url | quote }}
+            - name: KEYCLOAK_REALM
+              value: {{ .Values.keycloak.realm | quote }}
+            - name: UPDATER_ADMIN_ROLE
+              value: {{ .Values.keycloak.adminRole | quote }}
+            - name: UPDATER_REGISTRY
+              value: {{ .Values.registry.host | quote }}
+            - name: UPDATER_REGISTRY_REPO
+              value: {{ .Values.registry.repo | quote }}
+            - name: UPDATER_CHANNEL
+              value: {{ .Values.channel | quote }}
+            # The installed snapshot (phase-1 seam): the umbrella supplies the running
+            # components + versions until updater reads the live Helm release itself.
+            - name: UPDATER_INSTALLED
+              value: {{ .Values.installed | toJson | quote }}
+            {{- if .Values.catalog }}
+            - name: UPDATER_CATALOG
+              value: {{ .Values.catalog | toJson | quote }}
+            {{- end }}
+            {{- range $k, $v := .Values.env }}
+            - name: {{ $k }}
+              value: {{ $v | quote }}
+            {{- end }}
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: http
+            initialDelaySeconds: 5
+            periodSeconds: 10
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: http
+            initialDelaySeconds: 15
+            periodSeconds: 20
+          resources:
+            {{- toYaml .Values.resources | nindent 12 }}
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: tmp
+          emptyDir: {}
+      {{- with .Values.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.affinity }}
+      affinity:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
