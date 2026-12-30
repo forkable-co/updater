@@ -32,6 +32,18 @@ registry:
 # The release channel this deployment follows (stable|edge).
 channel: stable
 
+# --- Signature verification (releases.md §1) -------------------------------------
+# Keyless cosign verification of each chart's signature. A chart counts as `signed`
+# (and is the only thing the apply executor will deploy) when its signature verifies
+# against this issuer and the per-chart identity `^<identityPrefix><chart>/` — i.e.
+# the chart's own release workflow in the forkable-co org. The defaults match how the
+# suite's charts are signed (GitHub Actions keyless, forkable-co); a fork under
+# another org overrides identityPrefix. Set identityPrefix: "" to turn verification
+# off (then `signed` is always false, and apply — which requires signed — is blocked).
+verify:
+  issuer: "https://token.actions.githubusercontent.com"
+  identityPrefix: "https://github.com/forkable-co/"
+
 # --- Installed state -------------------------------------------------------------
 # Phase 1 dev seam: the running components, as a list, rendered into UPDATER_INSTALLED.
 # The umbrella sets this to the components it deploys + their versions, until updater

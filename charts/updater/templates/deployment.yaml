@@ -41,6 +41,13 @@ spec:
               value: {{ .Values.registry.repo | quote }}
             - name: UPDATER_CHANNEL
               value: {{ .Values.channel | quote }}
+            # Keyless cosign verification (releases.md §1). An empty identity prefix
+            # turns verification off (then `signed` is always false and apply, which
+            # requires a signed target, is blocked).
+            - name: UPDATER_SIGN_ISSUER
+              value: {{ .Values.verify.issuer | quote }}
+            - name: UPDATER_SIGN_IDENTITY_PREFIX
+              value: {{ .Values.verify.identityPrefix | quote }}
             # The installed snapshot (phase-1 seam): the umbrella supplies the running
             # components + versions until updater reads the live Helm release itself.
             - name: UPDATER_INSTALLED
