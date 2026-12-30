@@ -16,3 +16,12 @@ keywords:
   - operations
 maintainers:
   - name: forkable-co
+# Self-describing metadata the updater reads back off the registry (0-contrib
+# standards/releases.md §2) to fill each component's update card. Contracts
+# (provides/requires) are a comma-separated key=value list; provenance a comma list;
+# migrations one of none|reversible|irreversible. updater is stateless (no DB), so it
+# provides/requires no token contract and carries no migrations.
+annotations:
+  org.forkable.migrations: "none"
+  org.forkable.provenance: "0-libs 9eb2f49"
+  org.forkable.notes: "Each update now shows its real image tag, build provenance and migration safety on the card."
