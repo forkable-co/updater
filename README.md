@@ -79,9 +79,17 @@ cargo run -p updater-server
 # token and call: curl -H "authorization: Bearer $TOKEN" localhost:8097/v1/updates
 ```
 
+## Deploy
+
+Via the `suite` umbrella (the `updater` subchart is always-on when the admin plane is
+enabled), or on its own with the Helm chart in [`charts/updater`](charts/updater) — see
+[`RELEASING.md`](RELEASING.md). The umbrella points `keycloak.url` at the bundled
+Keycloak, sets the gateway's `UPDATER_URL` at this service, and supplies the installed
+snapshot (`installed`) from the components it deploys.
+
 ## Commands
 
 - `cargo clippy --all-targets -- -D warnings` · `cargo test -p updater-server` ·
-  `cargo build -p updater-server`
+  `cargo build -p updater-server` · `helm lint charts/updater --set keycloak.url=http://kc:8080`
 
 MPL-2.0.
